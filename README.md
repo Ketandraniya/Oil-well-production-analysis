@@ -9,9 +9,35 @@ Norwegian North Sea (2008–2016), released as open data by Equinor.
 - Cleans the data with **Python (pandas)** – duplicates, negative volumes, bad
   on-stream hours, missing sensor readings
 - Analyses oil, gas and water per well, **downtime** and **water-cut** trends
-- **Power BI** dashboard (5 pages) on a star-schema model
+- **Power BI** dashboard (4 pages) on a star-schema model
 - Forecasts production decline with the **Arps decline-curve model**, validated
   on held-out months (MAPE) and used to estimate EUR
+
+---
+
+## Dashboard
+
+Interactive Power BI report (`powerbi/Volve_Production_Dashboard.pbix`), 4 pages linked by a page navigator.
+
+### 1. Field Overview
+KPIs (total oil, producing wells, water cut, uptime), monthly oil / water / injection volumes, oil by year and cumulative oil.
+
+![Field Overview](docs/images/01_field_overview.png)
+
+### 2. Well Performance
+Oil production per well over time, each well's share of field oil, and a summary table (cumulative oil, peak rate, final water cut, uptime).
+
+![Well Performance](docs/images/02_well_performance.png)
+
+### 3. Water & Downtime
+Water-cut trend per well, an uptime heatmap by well and year, and downtime hours by year.
+
+![Water & Downtime](docs/images/03_water_downtime.png)
+
+### 4. Decline Forecast
+Arps decline model vs actual oil rate with a 24-month forecast, model parameters per well (b-factor, test MAPE) and estimated ultimate recovery (EUR).
+
+![Decline Forecast](docs/images/04_decline_forecast.png)
 
 ---
 
@@ -33,7 +59,8 @@ volve-production-analysis/
 │   ├── 03_analysis.py       ← well summary, KPIs, 6 charts
 │   ├── 04_forecast_decline.py ← Arps decline forecast
 │   └── make_sample_data.py  ← optional fake data for testing
-├── powerbi/POWERBI_GUIDE.md ← step-by-step dashboard build + DAX
+├── powerbi/                ← dashboard (.pbix), theme, build guide + DAX
+├── docs/images/            ← dashboard screenshots
 ├── outputs/charts/          ← PNG charts
 ├── run_all.py               ← runs scripts 01 → 04
 ├── requirements.txt
@@ -171,7 +198,7 @@ text runs). Quick look at any table: right-click it → **View/Edit Data → Fir
 ## Step 9 – Build the Power BI dashboard
 
 Follow **`powerbi/POWERBI_GUIDE.md`** – connection, Date table, relationships,
-20 DAX measures and the layout of all 5 pages.
+20 DAX measures and the layout of the dashboard pages.
 
 ## Step 10 – Put it on GitHub
 
