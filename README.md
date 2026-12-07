@@ -227,6 +227,7 @@ cleaning, you fix the Python and re-run step 2 – no need to reload Excel. This
 | Hours missing but oil flowing | assume 24 | volume proves the well was on |
 | Pressure/temperature = 0 | NULL | 0 bar downhole is impossible – means "no gauge reading"; keeping 0 would ruin averages |
 | Missing volumes | 0 | no production reported |
+| `WELL_TYPE` contradicts `FLOW_KIND` (18 rows) | use `FLOW_KIND` | F-5 was converted from injector to producer in 2016; 2 F-1 C rows mislabelled |
 
 ## 4. Engineered features
 - **Downtime hrs** = 24 – on-stream hours
@@ -245,9 +246,12 @@ cleaning, you fix the Python and re-run step 2 – no need to reload Excel. This
 - `qi` initial rate, `Di` initial decline rate per month, `b` curve shape
   (0 = exponential, 0–1 = hyperbolic, 1 = harmonic)
 - Monthly rate = oil ÷ days online, so shut-in months don't look like decline
-- Decline starts at the peak of the 3-month rolling rate. For the whole field,
-  the search starts after the last new well came online (new wells reset decline).
-- Fit with `scipy.optimize.curve_fit` with physical bounds (b between 0 and 1)
+- Decline starts at the peak of the 3-month rolling rate. If a well was restarted
+  later (rate jumps 80 % above its recent low, e.g. after a workover), the latest
+  decline segment is used. For the whole field, the search starts after the last
+  new producer came online (new wells reset decline).
+- Fit with `scipy.optimize.curve_fit` in **log space** (so the small late-life rates
+  count as much as the big early ones), with physical bounds (b between 0 and 1)
 - **Validation:** fit on the first 80 % of decline months, predict the last 20 %,
   report **MAPE**. Then refit on all months and forecast 24 months ahead.
 - **EUR** = oil produced + future oil until the rate falls below 10 Sm³/day
@@ -260,14 +264,75 @@ interviews; a next step could be a multivariate ML model using pressure and chok
 
 ---
 
-## Results
-_Fill in after running on the real data:_
-- Total oil produced: ___ million Sm³ (___ million bbl), peak month ___
-- Top well ___ produced ___ % of field oil
-- Water cut reached ___ % in ___ by the end of field life
-- Forecast test MAPE: ___ % (field), EUR ___
+## Results (real Volve data)
+
+### Field overview
+- **15,634** daily records, 7 wells (5 oil producers, 2 water injectors), first oil
+  **12 Feb 2008**, last oil **17 Sep 2016**
+- **10.04 million Sm³ of oil (63.1 million bbl)**, 1,475 million Sm³ of gas and
+  15.3 million Sm³ of water produced; 30.3 million Sm³ of water injected
+- Peak month **Dec 2008** (277 thousand Sm³). Best year 2009 (2.68 million Sm³),
+  falling to 0.56 million Sm³ by 2013
+
+| Year | Oil (thousand Sm³) | Water cut | Water injected (thousand Sm³) |
+|---|---:|---:|---:|
+| 2008 | 1,764 | 1.3 % | 2,418 |
+| 2009 | 2,684 | 8.0 % | 4,392 |
+| 2010 | 1,690 | 52.8 % | 4,569 |
+| 2011 | 848 | 72.1 % | 3,442 |
+| 2012 | 574 | 78.6 % | 2,975 |
+| 2013 | 558 | 82.2 % | 3,454 |
+| 2014 | 743 | 78.5 % | 3,825 |
+| 2015 | 862 | 70.0 % | 3,202 |
+| 2016 | 313 | 83.4 % | 2,052 |
+
+### Wells
+| Well | Cumulative oil (Sm³) | Share of field | Uptime | Peak rate (Sm³/day) | Final water cut |
+|---|---:|---:|---:|---:|---:|
+| F-12 | 4,579,610 | 45.6 % | 88.9 % | 7,190 | 86.8 % |
+| F-14 | 3,942,233 | 39.3 % | 85.6 % | 5,644 | 96.6 % |
+| F-11 | 1,147,849 | 11.4 % | 93.0 % | 2,065 | 84.7 % |
+| F-1 C | 177,709 | 1.8 % | 55.8 % | 1,550 | 77.2 % |
+| F-15 D | 148,519 | 1.5 % | 75.9 % | 674 | 57.5 % |
+
+### Key findings
+1. **Two wells carried the field.** F-12 and F-14 produced **84.9 %** of all oil.
+   The three wells drilled in 2013–2014 (F-11, F-1 C, F-15 D) added 14.7 %.
+2. **Water breakthrough came fast.** Water cut in F-12 and F-14 passed 50 % in
+   June 2010, about two years after start-up. F-12 passed 80 % in Oct 2011, F-14
+   in Jun 2013. Field water cut went from 8 % (2009) to 53 % (2010).
+3. **Infill drilling and a workover reversed the decline.** Field oil rose from
+   558 thousand Sm³ (2013) to 862 thousand Sm³ (2015) as F-11, F-1 C and F-15 D came
+   online. In early 2015, F-12's water cut dropped from ~97 % to ~30 % while its oil
+   rate jumped. That pattern matches a successful water shut-off workover.
+4. **Downtime grew with field age.** Producers lost **16 %** of available hours
+   overall, rising from 6 % in 2010 to 24 % in 2016. F-1 C had the worst uptime
+   (55.8 %).
+5. **Well F-5 changed role.** It injected water from 2007 and was converted to an
+   oil producer in April 2016. The cleaning step detects this from `FLOW_KIND`.
+
+### Decline forecast (Arps)
+| Well | Model | b | Test MAPE | EUR (million Sm³) |
+|---|---|---:|---:|---:|
+| F-15 D | hyperbolic | 1.00 | 9.0 % | 0.58 |
+| F-11 | exponential | 0.00 | 10.5 % | 1.28 |
+| F-12 | exponential (post-2015 workover segment) | 0.00 | 18.0 % | 4.62 |
+| F-1 C | hyperbolic | 1.00 | 21.5 % | 0.43 |
+| F-14 | exponential | 0.00 | 67.6 % | 4.04 |
+| Field | exponential | 0.00 | 42.4 % | 10.30 |
+
+- Three wells are forecast within ~10–20 % error on held-out months.
+- **F-12** first scored 65 % error, because a single curve fitted from 2009 can't
+  predict the 2015 restart. Fitting only the latest decline segment (restart
+  detection) brought it down to 18 %.
+- **F-14 and the field** decline faster than any Arps curve in 2016, because the
+  field was being wound down (shutdown Sept 2016). Arps assumes steady operating
+  conditions, so it can't anticipate a planned shutdown. A next step would be a
+  model that uses operating variables (choke, pressure, uptime).
 
 ![Field production](outputs/charts/01_field_production.png)
+![Oil by well](outputs/charts/02_oil_by_well.png)
+![Water cut trend](outputs/charts/03_water_cut_trend.png)
 ![Decline forecast](outputs/charts/07_decline_forecast.png)
 
 ## Data licence

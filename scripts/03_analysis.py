@@ -20,7 +20,9 @@ plt.rcParams.update({"figure.dpi": 110, "axes.grid": True, "grid.alpha": 0.3,
 
 def well_summary(daily: pd.DataFrame) -> pd.DataFrame:
     prod = daily[daily["well_type"] == "OP"]
-    g = daily.groupby(["well", "well_type"]).agg(
+    # main role of each well over its life (F-5 is mainly an injector)
+    role = daily.groupby("well")["well_type"].agg(lambda x: x.value_counts().idxmax())
+    g = daily.groupby("well").agg(
         first_date=("prod_date", "min"),
         last_date=("prod_date", "max"),
         days_in_data=("prod_date", "count"),
@@ -33,6 +35,7 @@ def well_summary(daily: pd.DataFrame) -> pd.DataFrame:
         cum_water_inj_sm3=("water_inj_sm3", "sum"),
         peak_oil_rate_sm3_day=("oil_rate_sm3_per_day", "max"),
     ).reset_index()
+    g.insert(1, "well_type", g["well"].map(role))
     g["uptime_pct"] = g["total_on_stream_hrs"] / (g["days_in_data"] * 24) * 100
     total_oil = g["cum_oil_sm3"].sum()
     g["share_of_field_oil_pct"] = g["cum_oil_sm3"] / total_oil * 100 if total_oil else 0

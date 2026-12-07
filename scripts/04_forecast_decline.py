@@ -13,8 +13,10 @@ The Arps hyperbolic equation is the industry-standard "simple model" for oil dec
 Method for each producing well (and for the whole field):
   1. Monthly rate = oil in the month / days the well was online
      (so shut-in days do not look like decline)
-  2. Decline starts at the peak of the 3-month rolling rate (for the field:
-     the peak after the last new well came online, because new wells reset decline)
+  2. Decline starts at the peak of the 3-month rolling rate. If the well was
+     restarted later (workover), the latest decline segment is used. For the field:
+     the peak after the last new producer came online (new wells reset decline).
+     Fitting is done in log space so late low rates are weighted fairly.
   3. VALIDATE: fit on the first 80% of decline months, predict the last 20%,
      measure error (MAPE). This tells you how much to trust the model.
   4. FORECAST: refit on all months and project 24 months ahead
@@ -40,6 +42,7 @@ FORECAST_MONTHS = 24
 TEST_SHARE = 0.20
 MIN_DAYS_ONLINE = 5          # ignore months with almost no production
 MIN_DECLINE_MONTHS = 8       # need at least this many points to fit
+RESTART_JUMP = 1.8           # rate 80% above recent low = well restarted
 ECONOMIC_LIMIT = 10.0        # Sm3/day - stop EUR calculation below this
 DAYS_PER_MONTH = 30.4
 
@@ -48,11 +51,42 @@ def arps(t, qi, di, b):
     return qi / np.power(1.0 + b * di * t, 1.0 / b)
 
 
+def log_arps(t, qi, di, b):
+    return np.log(arps(t, qi, di, b))
+
+
 def fit_arps(t, q):
+    """Fit in log space, so the small late-life rates count as much as the big early
+    ones (a plain fit is dominated by the early high rates)."""
     p0 = [q[:3].mean(), 0.05, 0.5]
-    bounds = ([0, 1e-5, 1e-3], [q.max() * 3, 1.0, 1.0])
-    params, _ = curve_fit(arps, t, q, p0=p0, bounds=bounds, maxfev=20000)
+    bounds = ([q.min() * 0.5, 1e-4, 1e-3], [q.max() * 3, 1.0, 1.0])
+    params, _ = curve_fit(log_arps, t, np.log(q), p0=p0, bounds=bounds, maxfev=20000)
     return params
+
+
+def decline_start(g, search_from=None):
+    """Index of the month where the decline we model starts.
+
+    1. Start at the peak of the 3-month rolling rate.
+    2. If the well was RESTARTED later (rolling rate jumps more than RESTART_JUMP
+       above its recent low, e.g. after a workover), start again at the peak of that
+       new segment - but only if the new segment is long enough to fit.
+    """
+    roll = g["rate"].rolling(3, center=True, min_periods=1).mean()
+    if search_from is not None:
+        roll = roll[g["month_start"] >= search_from]
+    start = int(roll.idxmax())
+    while True:
+        after = roll.loc[start:]
+        running_low = after.cummin()
+        jumps = after[(after > running_low * RESTART_JUMP) & (after.index > start)]
+        if jumps.empty:
+            return start
+        seg = roll.loc[jumps.index[0]:]
+        new_start = int(seg.idxmax())
+        if len(g) - new_start < MIN_DECLINE_MONTHS + 4:
+            return start
+        start = new_start
 
 
 def mape(actual, pred):
@@ -79,12 +113,7 @@ def monthly_rates(mon):
 
 
 def analyse(name, g, search_from=None):
-    roll = g["rate"].rolling(3, center=True, min_periods=1).mean()
-    if search_from is not None:
-        # field: new wells restart the decline, so only look for the peak
-        # after the last well came online
-        roll = roll[g["month_start"] >= search_from]
-    start = int(roll.idxmax())
+    start = decline_start(g, search_from)
     dec = g.iloc[start:].reset_index(drop=True)
     if len(dec) < MIN_DECLINE_MONTHS:
         print(f"  {name:<8} skipped - only {len(dec)} months after peak")
@@ -93,7 +122,7 @@ def analyse(name, g, search_from=None):
     # months since decline start, using real calendar gaps
     t = ((dec["month_start"].dt.year - dec["month_start"][0].year) * 12
          + dec["month_start"].dt.month - dec["month_start"][0].month).to_numpy(float)
-    q = dec["rate"].to_numpy()
+    q = dec["rate"].clip(lower=1.0).to_numpy()   # log fit needs rates > 0
 
     # ---- validation
     n_test = max(3, int(round(len(dec) * TEST_SHARE)))
@@ -170,7 +199,12 @@ def main():
     mon = pd.read_sql("SELECT * FROM well_monthly", engine, parse_dates=["month_start"])
     print("Fitting Arps decline curves:")
     results, params = [], []
-    last_new_well = mon[mon["well_type"] == "OP"].groupby("well")["month_start"].min().max()
+    # field: new wells restart the decline, so look for the field peak only after the
+    # last real producer came online (F-5's short 2016 producer spell is ignored)
+    op = mon[mon["well_type"] == "OP"]
+    main_producers = op.groupby("well")["month_start"].count()
+    main_producers = main_producers[main_producers >= 12].index
+    last_new_well = op[op["well"].isin(main_producers)].groupby("well")["month_start"].min().max()
     for name, g in monthly_rates(mon).items():
         fc, p = analyse(name, g, last_new_well if name == "FIELD" else None)
         if fc is not None:
